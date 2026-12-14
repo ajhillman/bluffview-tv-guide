@@ -1,0 +1,3 @@
+.superstack/
+*.xml.gz
+__pycache__/
