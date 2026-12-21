@@ -39,6 +39,38 @@ BAD_GROUP = re.compile(
 # Free-TV is worldwide: keep only its USA group.
 FREETV_KEEP = {"USA"}
 
+# Channel names that break the lineup rules before the Worker even sees them:
+# non-English, kids and cartoons, and other countries' feeds.
+BAD_NAME = re.compile(
+    r"[áéíóúñçãõü¿¡]|\b(en espa\w*|espanol|deportes|novelas?|telenovelas?|cine|accion|"
+    r"misterios?|terror|comedia|latino|latina|azteca|teve|rebelde|galanes|lucha|morbido|"
+    r"peliculas?|mera mera|afro\w*|viki|k-?drama|korean|bollywood|desi|tamil|telugu|"
+    r"moonbug|blippi|cocomelon|pink panther|looney|scooby|paw patrol|bluey|teletubbies|"
+    r"care bears|strawberry shortcake|power rangers|pokemon|sonic|transformers|"
+    r"spongebob|garfield|smurfs?|cartoons?|toons?|kids?|kidz|junior|baby|"
+    r"australia|canada|uk|india|philippines?|africa|nigeria|ghana|caribbean)\b",
+    re.I,
+)
+# Local stations: keep Dallas/Fort Worth, drop every other market.
+LOCAL_SRC = re.compile(r"local", re.I)
+CALLSIGN = re.compile(
+    r"\b[KW][A-Z]{2,3}(-(TV|DT|LD|CD))?\b"
+)  # case-sensitive on purpose
+LOCAL_NAME = re.compile(
+    r"fox local|\b(abc|nbc|cbs|fox|cw)\s?\d{1,2}\b|"
+    r"\bnews ?\d{1,2}\b|\b(orlando|austin|houston|san antonio|phoenix|arizona|"
+    r"atlanta|chicago|boston|denver|seattle|detroit|tampa|philadelphia|cleveland|"
+    r"minneapolis|portland|sacramento|san diego|las vegas|charlotte|nashville|memphis|"
+    r"kansas city|st\.? louis|pittsburgh|baltimore|milwaukee|indianapolis|columbus|"
+    r"cincinnati|raleigh|new orleans|oklahoma|tulsa|albuquerque|salt lake|honolulu|"
+    r"new york|los angeles|miami|bay area|san francisco|washington)",
+    re.I,
+)
+DALLAS = re.compile(
+    r"dallas|\bdfw\b|fort worth|north texas|\bKDFW|\bKXAS|\bWFAA|\bKTVT|\bKDAF|\bKERA",
+    re.I,
+)
+
 # Map source categories and channel names onto Andrew's 17 Jellyfin groups.
 GROUPS = [
     ("Weather", r"weather|accuweather|fox weather|weathernation|storm"),
@@ -167,8 +199,8 @@ def parse(text):
             i += 1
             continue
         inf, extra, j = lines[i], [], i + 1
-        while j < len(lines) and lines[j].startswith("#"):
-            if lines[j].startswith(("#EXTVLCOPT", "#KODIPROP", "#EXTHTTP")):
+        while j < len(lines) and (not lines[j].strip() or lines[j].startswith("#")):
+            if lines[j].startswith(("#EXTVLCOPT:", "#KODIPROP:", "#EXTHTTP:")):
                 extra.append(lines[j])
             j += 1
         url = lines[j].strip() if j < len(lines) else ""
@@ -192,13 +224,22 @@ def main():
             name = inf.rsplit(",", 1)[1].strip()
             if svc == "lg":
                 name = re.sub(r"^\d+\s+", "", name)
-            name = re.sub(r"\s*[ⓈⒼⓎ]\s*", " ", name).strip()
+            name = re.sub(r"\s*[ⓈⒼⓎ]\s*", " ", name).strip().replace('"', "'")
             grp = attr(inf, "group-title")
             if svc == "freetv" and grp not in FREETV_KEEP:
                 continue
             if grp and BAD_GROUP.search(grp):
                 continue
             if "Geo-blocked" in name or "Not 24/7" in name:
+                continue
+            if BAD_NAME.search(name):
+                continue
+            is_local = (
+                LOCAL_SRC.search(grp)
+                or LOCAL_NAME.search(name)
+                or CALLSIGN.search(name)
+            )
+            if is_local and not DALLAS.search(name):
                 continue
             key = norm(name)
             if not key or key in seen:
