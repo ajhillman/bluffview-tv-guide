@@ -4,7 +4,7 @@ on:
     - cron: "17 */6 * * *"
   workflow_dispatch:
   push:
-    paths: ["build_epg.py", ".github/workflows/build.yml"]
+    paths: ["build_epg.py", "build_extras.py", ".github/workflows/build.yml"]
 permissions:
   contents: write
 jobs:
@@ -16,10 +16,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - run: OUT=extras.m3u python build_extras.py
       - run: OUT=epg.xml.gz python build_epg.py
       - name: Publish to the latest release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view latest >/dev/null 2>&1 || gh release create latest --title "Latest guide" --notes "Rebuilt every 6 hours."
-          gh release upload latest epg.xml.gz --clobber
+          gh release upload latest epg.xml.gz extras.m3u --clobber

@@ -33,6 +33,7 @@ SOURCES = {
     "uk1": "https://epgshare01.online/epgshare01/epg_ripper_UK1.xml.gz",
     "au1": "https://epgshare01.online/epgshare01/epg_ripper_AU1.xml.gz",
     "kanya": "https://epg.kanya.io/us/guide.xml.gz",
+    "tubi": "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists/tubi_epg.xml",
 }
 # Channels whose stream is a network affiliate map to that station's local guide.
 CALLSIGN = re.compile(r"\b([KW][A-Z]{2,3})(?:-(?:TV|DT|CD|LD))?\b")
@@ -140,7 +141,8 @@ def main():
             v = stats[src].get(cid)
             if v and v[1]:
                 cands.append((v[2] / v[1] + 1, v[1], src, cid))
-        for src in ("pluto", "kanya"):
+        # Channels from extras.m3u keep their service's own ID, which matches that service's guide.
+        for src in ("pluto", "kanya", "samsung", "roku", "tubi"):
             v = stats[src].get(c["id"])
             if v and v[1]:
                 cands.append((v[2] / v[1], v[1], src, c["id"]))

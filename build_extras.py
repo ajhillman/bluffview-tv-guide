@@ -2,7 +2,7 @@
 """Build extras.m3u: free US ad-supported channels from the big FAST services.
 
 Sources are the services' own public streams (Samsung TV Plus, Roku Channel, Plex, Pluto,
-Tubi, Xumo, Vizio WatchFree+, LG Channels, Distro, and Free-TV's US list). This step only
+Tubi, Xumo, Vizio WatchFree+, LG Channels, and Free-TV's US list). This step only
 normalizes and pre-filters them. The Cloudflare Worker applies Andrew's full lineup rules
 (NAME_BLOCK, kids, religious, liberal news, shopping, non-English) and removes channels the
 main iptv-org lineup already has.
@@ -13,6 +13,8 @@ Priority decides which copy of a channel survives when several services carry it
 import os
 import re
 import sys
+import json
+import urllib.parse
 import urllib.request
 
 B = "https://raw.githubusercontent.com/BuddyChewChew/app-m3u-generator/main/playlists"
@@ -25,7 +27,6 @@ SOURCES = [  # (service, url) in priority order
     ("vizio", "https://www.apsattv.com/vizio.m3u"),
     ("lg", "https://www.apsattv.com/uslg.m3u"),
     ("tubi", f"{B}/tubi_all.m3u"),
-    ("distro", "https://www.apsattv.com/distro.m3u"),
     ("freetv", "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8"),
 ]
 
@@ -152,6 +153,116 @@ GROUPS = [
 GROUP_RE = [(g, re.compile(p, re.I)) for g, p in GROUPS]
 
 
+# Live radio from Radio Browser (radio-browser.info), the open station directory. Andrew asked
+# for Dallas/Fort Worth, Los Angeles and Miami stations, plus jazz, country, spa and frequency music.
+RB = "https://de1.api.radio-browser.info/json/stations/search"
+RADIO_CITIES = [  # (label, state, name/tag/homepage words that place a station in the market)
+    ("DFW", "Texas", r"dallas|\bdfw\b|fort worth|arlington|irving|plano|denton|garland|frisco|mckinney|north texas|"
+                    r"\bwbap\b|\bkrld\b|\bkluv\b|\bkscs\b|\bkvil\b|\bkplx\b|\bkdmx\b|\bktck\b|\bkera\b|\bkkxt\b|\bknon\b|\bkhey\b"),
+    ("Los Angeles", "California", r"los angeles|\bl\.?a\.?\b|hollywood|burbank|pasadena|long beach|santa monica|"
+                    r"\bkfi\b|\bkost\b|\bkroq\b|\bkiis\b|\bkpwr\b|\bkrth\b|\bkfwb\b|\bknx\b"),
+    ("Miami", "Florida", r"miami|fort lauderdale|ft\.? lauderdale|south florida|palm beach|hialeah|"
+                    r"\bwiod\b|\bwqam\b|\bwhyi\b|\bwkis\b|\bwlyf\b|\bwmxj\b|\bwbgg\b|\bwiod\b"),
+]
+RADIO_GENRES = [  # (label, Radio Browser tag)
+    ("News", "news talk"), ("News", "conservative talk"), ("News", "talk radio"),
+    ("Jazz", "jazz"), ("Smooth Jazz", "smooth jazz"), ("Country", "country"), ("Classic Country", "classic country"),
+    ("Spa", "spa"), ("Relaxation", "relaxation"), ("Meditation", "meditation"),
+    ("Frequency", "solfeggio"), ("Frequency", "528hz"), ("Frequency", "432hz"), ("Frequency", "binaural"),
+    ("Frequency", "healing"), ("Frequency", "frequencies"), ("Frequency", "sleep"),
+]
+RADIO_NAMED = [  # (label, name search, max stations): free music networks with clean, ad-light streams
+    ("181.FM", "181.fm", 15), ("SomaFM", "SomaFM", 10), ("Radio Paradise", "Radio Paradise", 4),
+    ("News", "Fox News Radio", 2),
+] + [("DFW", c, 2) for c in (  # Dallas/Fort Worth stations by call sign and brand
+    "WBAP", "KRLD", "KLUV", "KSCS", "KVIL", "KPLX", "KDMX", "KTCK", "The Ticket", "KMEO", "KDGE",
+    "KEGL", "KZPS", "KHKS", "KJKK", "Jack FM Dallas", "KBFB", "KRNB", "KSKY", "KLIF", "WRR",
+    "KMVK", "KFJZ", "KAAM", "KDBN", "KESN", "ESPN Dallas", "KTXD", "KHYI", "KXT", "KNON", "KHEY",
+    "KFWR", "95.9 The Ranch", "KJZY", "KWRD", "KZMJ", "KFLC",
+)]
+RADIO_BLOCK = re.compile(
+    r"christ|gospel|religi|catholic|church|bible|jesus|worship|praise|sermon|ministr|islam|quran|"
+    r"spanish|espa|latin|latino|mexican|tejano|la voz|la nueva|la ley|la raza|caliente|"
+    r"\bcnn\b|msnbc|ms now|progressive|liberal|\bnpr\b|public radio|public broadcasting|\bpri\b|\bapm\b|pacifica|democracy now|government|police|scanner|"
+    r"\bkids?\b|children|weather radio|noaa|iglesia|jerusal|inspiration|abba radio|grupera|\blider\b|"
+    r"sangeet|desi|hindi|bollywood|punjabi|\bkut\b|public media",
+    re.I,
+)
+
+
+def radio_get(**q):
+    qs = "&".join(f"{k}={urllib.parse.quote(str(v))}" for k, v in q.items())
+    req = urllib.request.Request(f"{RB}?{qs}", headers={"User-Agent": "bluffview-extras/1.0"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.load(r)
+
+
+def radio_rows(seen):
+    rows, stats = [], {}
+    def take(s, label):
+        name = re.sub(r"\s+", " ", (s.get("name") or "").strip()).replace('"', "'")
+        url = (s.get("url_resolved") or s.get("url") or "").strip()
+        text = f"{name} {s.get('tags') or ''} {s.get('homepage') or ''}"
+        lang = (s.get("language") or "").lower()
+        if not name or not url.startswith("http") or not s.get("lastcheckok") or RADIO_BLOCK.search(text):
+            return False
+        if lang and "english" not in lang:
+            return False
+        key = "radio" + norm(name)
+        if key in seen:
+            return False
+        seen.add(key)
+        title = f"Radio · {label} · {name}"
+        head = (f'#EXTINF:-1 tvg-id="rb.{s.get("stationuuid")}" tvg-name="{title}"'
+                f'{" tvg-logo=" + chr(34) + s["favicon"] + chr(34) if (s.get("favicon") or "").startswith("http") else ""}'
+                f' group-title="Radio" x-source="radio",{title}')
+        rows.append((title.lower(), [head, url]))
+        return True
+    for label, state, words in RADIO_CITIES:
+        rx, n = re.compile(words, re.I), 0
+        try:
+            for s in radio_get(countrycode="US", state=state, hidebroken="true", order="clickcount", reverse="true", limit=1500):
+                if rx.search(f"{s.get('name')} {s.get('tags')} {s.get('homepage')}") and n < 40 and take(s, label):
+                    n += 1
+        except Exception as e:
+            log("radio", label, "failed", e)
+        stats[label] = n
+    n = 0
+    try:
+        for s in radio_get(countrycode="US", state="Texas", hidebroken="true", order="clickcount", reverse="true", limit=600):
+            if n < 60 and take(s, "Texas"):
+                n += 1
+    except Exception as e:
+        log("radio Texas failed", e)
+    stats["Texas"] = n
+    for label, q, cap in RADIO_NAMED:
+        n = 0
+        try:
+            for s in radio_get(name=q, hidebroken="true", order="clickcount", reverse="true", limit=80):
+                # Call signs repeat across markets: keep Texas stations, or unlabeled ones whose
+                # name carries the exact call sign or brand.
+                if label == "DFW":
+                    st = (s.get("state") or "").lower()
+                    exact = re.search(r"(?<![A-Za-z])" + re.escape(q) + r"(?![A-Za-z])", s.get("name") or "", re.I)
+                    if st not in ("texas", "tx", "") or (st == "" and not exact):
+                        continue
+                if n < cap and take(s, label):
+                    n += 1
+        except Exception as e:
+            log("radio", q, "failed", e)
+        stats[label] = stats.get(label, 0) + n
+    for label, tag in RADIO_GENRES:
+        n = 0
+        try:
+            for s in radio_get(countrycode="US", tag=tag, hidebroken="true", order="clickcount", reverse="true", limit=60):
+                if n < 12 and take(s, label):
+                    n += 1
+        except Exception as e:
+            log("radio", tag, "failed", e)
+        stats[label] = stats.get(label, 0) + n
+    return rows, stats
+
+
 def log(*a):
     print(*a, file=sys.stderr, flush=True)
 
@@ -257,6 +368,9 @@ def main():
             rows.append((name.lower(), [head, *extra, link]))
             kept += 1
         stats[svc] = f"{kept}/{total}"
+    rrows, rstats = radio_rows(seen)
+    rows.extend(rrows)
+    stats["radio"] = rstats
     rows.sort()
     out = ["#EXTM3U"]
     for _, block in rows:
