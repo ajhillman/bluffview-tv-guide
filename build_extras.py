@@ -107,7 +107,7 @@ GROUPS = [
     (
         "Court & Crime",
         r"crime|court|cops|\bcsi|forensic|murder|mystery|detective|unsolved|police|"
-        r"law & order|justice|investigat|dateline|48 hours|true crime|ion",
+        r"law & order|justice|investigat|dateline|48 hours|true crime|\bion\b",
     ),
     (
         "Reality TV",
@@ -146,7 +146,7 @@ GROUPS = [
     (
         "Entertainment & Games",
         r"game show|gameshow|\bgames?\b|entertain|celebrit|talk|variety|"
-        r"tv land|hollywood|award|fashion|lifestyle|wedding|",
+        r"tv land|hollywood|award|fashion|lifestyle|wedding",
     ),
 ]
 GROUP_RE = [(g, re.compile(p, re.I)) for g, p in GROUPS]
