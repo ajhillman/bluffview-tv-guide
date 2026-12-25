@@ -120,6 +120,11 @@ def main():
     chans = read_playlist()
     log("playlist channels", len(chans))
     paths = {k: fetch(k, u) for k, u in SOURCES.items()}
+    # Optional: a guide grabbed with iptv-org/epg for channels no other source covers.
+    # Its channel ids are already the playlist ids (see build_iptvorg_channels.py).
+    extra = os.environ.get("IPTVORG")
+    if extra and os.path.exists(extra) and os.path.getsize(extra) > 0:
+        paths["iptvorg"] = extra
     stats = {k: scan(k, p) for k, p in paths.items()}
     log("scanned", {k: len(v) for k, v in stats.items()})
 
@@ -142,8 +147,8 @@ def main():
             if v and v[1]:
                 cands.append((v[2] / v[1] + 1, v[1], src, cid))
         # Channels from extras.m3u keep their service's own ID, which matches that service's guide.
-        for src in ("pluto", "kanya", "samsung", "roku", "tubi"):
-            v = stats[src].get(c["id"])
+        for src in ("pluto", "kanya", "samsung", "roku", "tubi", "iptvorg"):
+            v = stats.get(src, {}).get(c["id"])
             if v and v[1]:
                 cands.append((v[2] / v[1], v[1], src, c["id"]))
         feed = c["id"].split("@")[1] if "@" in c["id"] else ""
@@ -158,6 +163,11 @@ def main():
             best = max(cands, key=lambda x: (x[0], x[1]))
             plan[c["id"]] = best
             chosen.setdefault((best[2], best[3]), []).append(c["id"])
+
+    # List the channels no guide covers, so the iptv-org/epg grab can target only those.
+    if os.environ.get("UNCOVERED_OUT"):
+        with open(os.environ["UNCOVERED_OUT"], "w", encoding="utf-8") as f:
+            f.write("".join(c["id"] + "\n" for c in chans if c["id"] not in plan))
 
     # Fill missing channel logos from iptv-org's logo database (largest image per channel).
     import json
