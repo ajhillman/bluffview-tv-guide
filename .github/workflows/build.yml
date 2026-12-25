@@ -4,7 +4,7 @@ on:
     - cron: "17 */6 * * *"
   workflow_dispatch:
   push:
-    paths: ["build_epg.py", "build_extras.py", ".github/workflows/build.yml"]
+    paths: ["build_epg.py", "build_extras.py", "build_iptvorg_channels.py", ".github/workflows/build.yml"]
 permissions:
   contents: write
 jobs:
@@ -17,8 +17,28 @@ jobs:
         with:
           python-version: "3.12"
       - run: OUT=extras.m3u python build_extras.py
-      - run: OUT=epg.xml.gz python build_epg.py
+      - run: OUT=epg.xml.gz UNCOVERED_OUT=uncovered.txt python build_epg.py
+      # Extra guide data for channels no other source covers, grabbed with iptv-org/epg.
+      # If the grab fails, the guide built above is published unchanged.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Grab guide data with iptv-org/epg
+        id: grab
+        continue-on-error: true
+        timeout-minutes: 12
+        run: |
+          git clone --depth 1 -b master https://github.com/iptv-org/epg.git /tmp/iptv-epg
+          python build_iptvorg_channels.py /tmp/iptv-epg/sites uncovered.txt /tmp/custom.channels.xml
+          cd /tmp/iptv-epg
+          npm install --no-audit --no-fund
+          npm run grab --- --channels=/tmp/custom.channels.xml --output=/tmp/iptvorg.xml --days=2 --maxConnections=5 --timeout=20000
+      - name: Rebuild the guide with the grabbed data
+        if: steps.grab.outcome == 'success'
+        continue-on-error: true
+        run: IPTVORG=/tmp/iptvorg.xml OUT=epg.new.xml.gz python build_epg.py && gzip -t epg.new.xml.gz && mv epg.new.xml.gz epg.xml.gz
       - name: Publish to the latest release
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
